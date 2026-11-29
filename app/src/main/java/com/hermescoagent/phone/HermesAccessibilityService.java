@@ -615,6 +615,13 @@ public class HermesAccessibilityService extends AccessibilityService {
         obj.put("cls", cls == null ? "" : cls.toString());
         obj.put("clickable", n.isClickable());
         obj.put("scrollable", n.isScrollable());
+        obj.put("checked", n.isChecked());
+        obj.put("selected", n.isSelected());
+        obj.put("focused", n.isFocused());
+        obj.put("editable", n.isEditable());
+        obj.put("enabled", n.isEnabled());
+        CharSequence res = n.getViewIdResourceName();
+        obj.put("resource", res == null ? "" : res.toString());
         Rect r = new Rect();
         n.getBoundsInScreen(r);
         JSONArray bounds = new JSONArray();
