@@ -14,6 +14,7 @@ import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -27,6 +28,7 @@ import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.hardware.display.DisplayManager;
 import android.location.Location;
 import android.location.LocationManager;
 import android.media.AudioManager;
@@ -66,6 +68,7 @@ import android.telephony.SmsManager;
 import android.telephony.TelephonyManager;
 import android.util.Base64;
 import android.util.DisplayMetrics;
+import android.view.Display;
 import android.view.WindowManager;
 
 import java.io.File;
@@ -759,6 +762,9 @@ public final class CommandExecutor {
             case "screen_timeout":
                 screenTimeout(ctx, req, resp);
                 break;
+            case "refresh_rate":
+                refreshRate(ctx, req, resp);
+                break;
             case "rotation":
                 rotation(ctx, req, resp);
                 break;
@@ -953,6 +959,7 @@ public final class CommandExecutor {
         arr.put(helpEntry("lock", "", "screen", "Lock the screen"));
         arr.put(helpEntry("keep_awake", "on", "screen", "Hold screen awake while controlling"));
         arr.put(helpEntry("screen_timeout", "ms", "screen", "Set screen off timeout, needs write settings grant"));
+        arr.put(helpEntry("refresh_rate", "rate,auto", "screen", "Get or set display refresh rate in Hz"));
         arr.put(helpEntry("rotation", "", "screen", "Get or set screen rotation"));
         arr.put(helpEntry("screen_size", "", "screen", "Screen dimensions and density"));
 
@@ -2908,6 +2915,61 @@ public final class CommandExecutor {
             int current = Settings.System.getInt(ctx.getContentResolver(),
                     Settings.System.SCREEN_OFF_TIMEOUT, -1);
             resp.put("ms", current);
+            resp.put("ok", true);
+        } catch (Exception e) {
+            try { resp.put("ok", false); resp.put("error", String.valueOf(e)); } catch (Exception ignored) {}
+        }
+    }
+
+    private static void refreshRate(Context ctx, JSONObject req, JSONObject resp) {
+        try {
+            DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
+            Display display = dm == null ? null : dm.getDisplay(Display.DEFAULT_DISPLAY);
+            float current = display == null ? -1f : display.getMode().getRefreshRate();
+            Display.Mode[] modes = display == null ? new Display.Mode[0] : display.getSupportedModes();
+            JSONArray supported = new JSONArray();
+            float maxHz = 0f, minHz = Float.MAX_VALUE;
+            for (Display.Mode m : modes) {
+                float hz = m.getRefreshRate();
+                supported.put(hz);
+                if (hz > maxHz) maxHz = hz;
+                if (hz < minHz) minHz = hz;
+            }
+            resp.put("current_hz", current);
+            resp.put("supported_hz", supported);
+            if (minHz == Float.MAX_VALUE) { minHz = current; maxHz = current; }
+
+            boolean auto = req.optBoolean("auto", false);
+            boolean hasRate = req.has("rate");
+            if (auto || hasRate) {
+                if (!Settings.System.canWrite(ctx)) {
+                    resp.put("ok", false);
+                    resp.put("error", "system settings write permission not granted");
+                    return;
+                }
+                ContentResolver resolver = ctx.getContentResolver();
+                if (auto) {
+                    Settings.System.putFloat(resolver, "min_refresh_rate", minHz);
+                    Settings.System.putFloat(resolver, "peak_refresh_rate", maxHz);
+                } else {
+                    float rate = (float) req.optDouble("rate", -1);
+                    if (rate < 1f) {
+                        resp.put("ok", false);
+                        resp.put("error", "rate must be a positive Hz value");
+                        return;
+                    }
+                    if (rate < minHz) rate = minHz;
+                    if (rate > maxHz) rate = maxHz;
+                    Settings.System.putFloat(resolver, "min_refresh_rate", rate);
+                    Settings.System.putFloat(resolver, "peak_refresh_rate", rate);
+                }
+                resp.put("set_hz", auto ? maxHz : (float) req.optDouble("rate", -1));
+            }
+
+            resp.put("peak_hz", Settings.System.getFloat(ctx.getContentResolver(),
+                    "peak_refresh_rate", -1f));
+            resp.put("min_hz", Settings.System.getFloat(ctx.getContentResolver(),
+                    "min_refresh_rate", -1f));
             resp.put("ok", true);
         } catch (Exception e) {
             try { resp.put("ok", false); resp.put("error", String.valueOf(e)); } catch (Exception ignored) {}
