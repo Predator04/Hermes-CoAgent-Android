@@ -668,6 +668,9 @@ public final class CommandExecutor {
             case "wait":
                 waitForCondition(req, resp);
                 break;
+            case "wait_app":
+                waitForApp(ctx, req, resp);
+                break;
             case "scroll": {
                 HermesAccessibilityService s = HermesAccessibilityService.instance;
                 if (s == null) { resp.put("ok", false); resp.put("error", "accessibility not enabled"); }
@@ -2483,6 +2486,52 @@ public final class CommandExecutor {
         long elapsed = System.currentTimeMillis() - start;
         resp.put("ok", matched);
         resp.put("matched", matched);
+        resp.put("elapsed_ms", elapsed);
+        resp.put("timed_out", !matched);
+        resp.put("until", until);
+    }
+
+    private static void waitForApp(Context ctx, JSONObject req, JSONObject resp) throws Exception {
+        String pkg = req.optString("package", "");
+        if (pkg == null || pkg.isEmpty()) { resp.put("ok", false); resp.put("error", "package required"); return; }
+        HermesAccessibilityService s = HermesAccessibilityService.instance;
+        if (s == null) { resp.put("ok", false); resp.put("error", "accessibility not enabled"); return; }
+        String activity = req.optString("activity", "");
+        boolean hasActivity = activity != null && !activity.isEmpty();
+        String actLower = hasActivity ? activity.toLowerCase(java.util.Locale.ROOT) : "";
+        String until = req.optString("until", "appear");
+        boolean wantAppear = !until.equalsIgnoreCase("disappear");
+        long timeout = Math.max(100, Math.min(60000, req.optLong("timeout_ms", 10000)));
+        long start = System.currentTimeMillis();
+        long deadline = start + timeout;
+        boolean matched = false;
+        String curPkg = "";
+        String curAct = "";
+
+        while (true) {
+            String fgPkg = s.getForegroundPackage();
+            String fgAct = s.getForegroundActivity();
+            curPkg = fgPkg == null ? "" : fgPkg;
+            curAct = fgAct == null ? "" : fgAct;
+            if (wantAppear) {
+                boolean pkgOk = pkg.equals(curPkg);
+                boolean actOk = !hasActivity || curAct.toLowerCase(java.util.Locale.ROOT).contains(actLower);
+                if (pkgOk && actOk) { matched = true; break; }
+            } else {
+                if (!pkg.equals(curPkg)) { matched = true; break; }
+            }
+            long now = System.currentTimeMillis();
+            if (now >= deadline) break;
+            long remaining = deadline - now;
+            long nap = remaining < 300 ? remaining : 300;
+            try { Thread.sleep(nap); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
+        }
+
+        long elapsed = System.currentTimeMillis() - start;
+        resp.put("ok", true);
+        resp.put("matched", matched);
+        resp.put("package", curPkg);
+        resp.put("activity", curAct);
         resp.put("elapsed_ms", elapsed);
         resp.put("timed_out", !matched);
         resp.put("until", until);
