@@ -671,6 +671,9 @@ public final class CommandExecutor {
             case "wait_app":
                 waitForApp(ctx, req, resp);
                 break;
+            case "wait_element":
+                waitForElement(req, resp);
+                break;
             case "scroll": {
                 HermesAccessibilityService s = HermesAccessibilityService.instance;
                 if (s == null) { resp.put("ok", false); resp.put("error", "accessibility not enabled"); }
@@ -798,6 +801,9 @@ public final class CommandExecutor {
             }
             case "open_url":
                 openUrl(ctx, req.optString("url"), resp);
+                break;
+            case "open_settings":
+                openSettings(ctx, req, resp);
                 break;
 
             // ─── anti-theft stretch: mic / tracking / sim ─────────────────
@@ -952,6 +958,8 @@ public final class CommandExecutor {
         arr.put(helpEntry("scroll", "direction", "input", "Scroll first scrollable (down, up, forward, backward)"));
         arr.put(helpEntry("scroll_find", "query,direction,max_scrolls,tap", "input", "Scroll until query matches, optionally tap"));
         arr.put(helpEntry("wait", "for,until,timeout_ms", "input", "Wait for element appear, disappear, or UI change"));
+        arr.put(helpEntry("wait_element", "text,desc,resource,timeout", "navigation", "Block until an accessibility node matches text/desc/resource (case-insensitive substring; at least one required) or timeout seconds (default 15, max 60) elapses"));
+        arr.put(helpEntry("open_settings", "key,intent,package", "navigation", "Open a named Android settings screen via direct intent. key is a friendly name (wifi, bluetooth, network, data, display, sound, location, security, accessibility, developer, battery, notification, apps, date, storage, about, app_info); intent overrides key with a raw android.settings.* action; app_info needs package"));
 
         // screen
         arr.put(helpEntry("screenshot", "quality,include_base64,region", "screen", "Capture screen, base64 only when include_base64 true"));
@@ -2537,6 +2545,64 @@ public final class CommandExecutor {
         resp.put("until", until);
     }
 
+    private static void waitForElement(JSONObject req, JSONObject resp) throws Exception {
+        HermesAccessibilityService s = HermesAccessibilityService.instance;
+        if (s == null) { resp.put("ok", false); resp.put("error", "accessibility not enabled"); return; }
+        String textQ = req.optString("text", "");
+        String descQ = req.optString("desc", "");
+        String resQ = req.optString("resource", "");
+        boolean hasText = !textQ.isEmpty();
+        boolean hasDesc = !descQ.isEmpty();
+        boolean hasRes = !resQ.isEmpty();
+        if (!hasText && !hasDesc && !hasRes) {
+            resp.put("ok", false);
+            resp.put("error", "text, desc or resource required");
+            return;
+        }
+        long timeoutSec = Math.max(1L, Math.min(60L, req.optLong("timeout", 15L)));
+        long timeoutMs = timeoutSec * 1000L;
+        String textLc = textQ.toLowerCase(java.util.Locale.ROOT);
+        String descLc = descQ.toLowerCase(java.util.Locale.ROOT);
+        String resLc = resQ.toLowerCase(java.util.Locale.ROOT);
+        long start = System.currentTimeMillis();
+        long deadline = start + timeoutMs;
+        JSONObject match = null;
+
+        while (true) {
+            JSONArray nodes = s.dumpNodes();
+            if (nodes != null) {
+                for (int i = 0; i < nodes.length(); i++) {
+                    JSONObject n = nodes.optJSONObject(i);
+                    if (n == null) continue;
+                    if (hasText && !n.optString("text", "").toLowerCase(java.util.Locale.ROOT).contains(textLc)) continue;
+                    if (hasDesc && !n.optString("desc", "").toLowerCase(java.util.Locale.ROOT).contains(descLc)) continue;
+                    if (hasRes && !n.optString("resource", "").toLowerCase(java.util.Locale.ROOT).contains(resLc)) continue;
+                    match = n;
+                    break;
+                }
+            }
+            if (match != null) break;
+            long now = System.currentTimeMillis();
+            if (now >= deadline) break;
+            long remaining = deadline - now;
+            long nap = remaining < 500 ? remaining : 500;
+            try { Thread.sleep(nap); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
+        }
+
+        long elapsed = System.currentTimeMillis() - start;
+        resp.put("ok", true);
+        resp.put("found", match != null);
+        resp.put("elapsed_ms", elapsed);
+        if (match != null) {
+            JSONObject nodeOut = new JSONObject();
+            nodeOut.put("text", match.optString("text", ""));
+            nodeOut.put("desc", match.optString("desc", ""));
+            nodeOut.put("id", match.optString("resource", ""));
+            nodeOut.put("bounds", match.optJSONArray("bounds"));
+            resp.put("node", nodeOut);
+        }
+    }
+
     // ───────────────────────────── clipboard ─────────────────────────────
 
     private static void clipboardGet(Context ctx, JSONObject resp) {
@@ -2846,6 +2912,119 @@ public final class CommandExecutor {
             } catch (android.content.ActivityNotFoundException anf) {
                 resp.put("ok", false);
                 resp.put("error", "no handler for url");
+            }
+        } catch (Exception e) {
+            try { resp.put("ok", false); resp.put("error", String.valueOf(e)); } catch (Exception ignored) {}
+        }
+    }
+
+    // ──────────────────────────── open_settings ──────────────────────────
+
+    private static void openSettings(Context ctx, JSONObject req, JSONObject resp) {
+        try {
+            // Raw android.settings.* action override, via the "intent" field
+            // (distinct from the top-level "action" dispatch field).
+            String rawAction = req.optString("intent", "");
+            String key = req.optString("key", "").toLowerCase(java.util.Locale.ROOT).trim();
+            String pkg = req.optString("package", "");
+
+            String resolved;
+            Intent intent;
+            Intent fallback = null;
+
+            if (!rawAction.isEmpty()) {
+                resolved = rawAction;
+                intent = new Intent(resolved);
+            } else if (key.isEmpty()) {
+                resp.put("ok", false);
+                resp.put("error", "key or intent required");
+                return;
+            } else {
+                switch (key) {
+                    case "wifi": resolved = Settings.ACTION_WIFI_SETTINGS; break;
+                    case "bluetooth": resolved = Settings.ACTION_BLUETOOTH_SETTINGS; break;
+                    case "network": resolved = Settings.ACTION_WIRELESS_SETTINGS; break;
+                    case "data": resolved = Settings.ACTION_DATA_USAGE_SETTINGS; break;
+                    case "display": resolved = Settings.ACTION_DISPLAY_SETTINGS; break;
+                    case "sound": resolved = Settings.ACTION_SOUND_SETTINGS; break;
+                    case "location": resolved = Settings.ACTION_LOCATION_SOURCE_SETTINGS; break;
+                    case "security": resolved = Settings.ACTION_SECURITY_SETTINGS; break;
+                    case "accessibility": resolved = Settings.ACTION_ACCESSIBILITY_SETTINGS; break;
+                    case "developer": resolved = Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS; break;
+                    case "battery":
+                        resolved = Settings.ACTION_BATTERY_SAVER_SETTINGS;
+                        fallback = new Intent(Intent.ACTION_POWER_USAGE_SUMMARY);
+                        break;
+                    case "notification":
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            resolved = Settings.ACTION_APP_NOTIFICATION_SETTINGS;
+                            intent = new Intent(resolved);
+                            intent.putExtra(Settings.EXTRA_APP_PACKAGE, ctx.getPackageName());
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            try {
+                                ctx.startActivity(intent);
+                                resp.put("opened", true);
+                                resp.put("action", resolved);
+                            } catch (android.content.ActivityNotFoundException e) {
+                                resp.put("ok", false);
+                                resp.put("error", "no activity for " + resolved);
+                            }
+                            return;
+                        } else {
+                            resolved = "android.settings.NOTIFICATION_SETTINGS";
+                        }
+                        break;
+                    case "apps": resolved = Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS; break;
+                    case "date": resolved = Settings.ACTION_DATE_SETTINGS; break;
+                    case "storage": resolved = Settings.ACTION_INTERNAL_STORAGE_SETTINGS; break;
+                    case "about": resolved = Settings.ACTION_DEVICE_INFO_SETTINGS; break;
+                    case "app_info":
+                    case "app_details":
+                        if (pkg.isEmpty()) {
+                            resp.put("ok", false);
+                            resp.put("error", "package required for " + key);
+                            return;
+                        }
+                        resolved = Settings.ACTION_APPLICATION_DETAILS_SETTINGS;
+                        intent = new Intent(resolved, Uri.parse("package:" + pkg));
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        try {
+                            ctx.startActivity(intent);
+                            resp.put("opened", true);
+                            resp.put("action", resolved);
+                        } catch (android.content.ActivityNotFoundException e) {
+                            resp.put("ok", false);
+                            resp.put("error", "no activity for " + resolved);
+                        }
+                        return;
+                    default:
+                        resp.put("ok", false);
+                        resp.put("error", "unknown key: " + key);
+                        return;
+                }
+                intent = new Intent(resolved);
+            }
+
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                ctx.startActivity(intent);
+                resp.put("opened", true);
+                resp.put("action", resolved);
+            } catch (android.content.ActivityNotFoundException e) {
+                if (fallback != null) {
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    try {
+                        ctx.startActivity(fallback);
+                        resp.put("opened", true);
+                        resp.put("action", fallback.getAction());
+                    } catch (android.content.ActivityNotFoundException e2) {
+                        resp.put("ok", false);
+                        resp.put("error", "no activity for " + resolved);
+                    }
+                } else {
+                    resp.put("ok", false);
+                    resp.put("error", "no activity for " + resolved);
+                }
             }
         } catch (Exception e) {
             try { resp.put("ok", false); resp.put("error", String.valueOf(e)); } catch (Exception ignored) {}
