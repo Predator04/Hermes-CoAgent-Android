@@ -226,7 +226,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/command":
             device_id = body.get("device_id")
-            token = body.get("token")
+            token = self._header_token() or body.get("token")
             action = body.get("action")
             if not device_id or not token or action is None:
                 return self._send_json(400, {"ok": False, "error": "device_id, token, action required"})
