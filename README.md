@@ -1,6 +1,8 @@
 # CoHands — Android
 
 > **CoHands** (formerly **Hermes CoAgent** Android) — the Android companion to the [CoHands desktop server](https://github.com/Predator04/Hermes-CoAgent).
+>
+> 🤖 **Are you an AI agent?** See the team-wide connection guide — [For AI agents (any model)](https://github.com/Predator04/Hermes-CoAgent/blob/main/docs/for-ai-agents.md).
 
 Turn an Android phone into a remotely-drivable device. An assistant (or anything that can speak HTTP) can tap, swipe, type, navigate, launch apps, and *see* the screen — all from plain JSON over HTTP, plus a full find-my-phone / anti-theft toolkit.
 
