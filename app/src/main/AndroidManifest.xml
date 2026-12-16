@@ -54,7 +54,7 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="Hermes CoAgent"
+        android:label="CoHands"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity
@@ -93,7 +93,7 @@
         <service
             android:name=".HermesAccessibilityService"
             android:exported="false"
-            android:label="Hermes CoAgent"
+            android:label="CoHands"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -106,7 +106,7 @@
         <service
             android:name=".HermesNotificationListener"
             android:exported="true"
-            android:label="Hermes CoAgent"
+            android:label="CoHands"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

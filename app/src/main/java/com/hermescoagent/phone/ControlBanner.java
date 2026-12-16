@@ -55,6 +55,8 @@ public final class ControlBanner {
     private View pillView;
     private View stopView;
     private TextView dotView;
+    private TextView labelView;
+    private TextView subView;
     private ObjectAnimator dotAnim;
     private GlowBorderView glowView;
     private ValueAnimator glowAnim;
@@ -75,6 +77,29 @@ public final class ControlBanner {
         INSTANCE.main.removeCallbacks(INSTANCE.hideTask);
         INSTANCE.showInternal(ctx);
         INSTANCE.setActiveInternal(true);
+        INSTANCE.applyAgent();
+    }
+
+    /** Reflect the current driving agent in the pill label + glow color so the
+     *  owner can see WHO is controlling the phone (Echo fox-orange, Hermes
+     *  green, Claude blue, Human amber). */
+    private void applyAgent() {
+        String a = HermesAccessibilityService.agentName == null
+                ? "" : HermesAccessibilityService.agentName.trim().toLowerCase();
+        String display;
+        switch (a) {
+            case "echo":   display = "Echo"; break;
+            case "hermes": display = "Hermes"; break;
+            case "claude": display = "Claude"; break;
+            case "human":  display = "Human"; break;
+            default:       display = ""; break;
+        }
+        final String labelText = display.isEmpty() ? "CoHands" : "CoHands · " + display;
+        final String hex = String.format("#%06X", 0xFFFFFF & PointerOverlay.colorForAgent(a));
+        main.post(() -> {
+            if (labelView != null) labelView.setText(labelText);
+            if (glowView != null) glowView.setTheme(hex);
+        });
     }
 
     /** Command ended but the task is NOT complete: keep the glow + dot pulsing
@@ -284,7 +309,7 @@ public final class ControlBanner {
         pill.addView(dotView, dotLp);
 
         TextView label = new TextView(ctx);
-        label.setText("Hermes CoAgent");
+        label.setText("CoHands");
         label.setTextColor(Color.parseColor(COLOR_LABEL));
         label.setTextSize(13);
         label.setTypeface(Typeface.DEFAULT_BOLD);
@@ -293,6 +318,8 @@ public final class ControlBanner {
         sub.setText("is currently using this phone");
         sub.setTextColor(Color.parseColor(COLOR_LABEL_MUTED));
         sub.setTextSize(11);
+        labelView = label;
+        subView = sub;
 
         LinearLayout textCol = new LinearLayout(ctx);
         textCol.setOrientation(LinearLayout.VERTICAL);

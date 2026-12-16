@@ -175,6 +175,10 @@ public final class CommandExecutor {
         try {
             req = new JSONObject(json == null || json.isEmpty() ? "{}" : json);
             action = req.optString("action");
+            String agent = req.optString("agent", "").trim();
+            if (!agent.isEmpty()) {
+                HermesAccessibilityService.agentName = agent;
+            }
         } catch (Exception e) {
             String err = "bad json: " + e;
             recordLog(action, false, err);

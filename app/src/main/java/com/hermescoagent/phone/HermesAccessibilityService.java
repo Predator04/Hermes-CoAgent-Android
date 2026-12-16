@@ -45,6 +45,11 @@ public class HermesAccessibilityService extends AccessibilityService {
 
     public static HermesAccessibilityService instance;
 
+    /** Current driving agent (echo/hermes/claude/human), set by the command
+     *  executor from the action's `agent` field so the cursor + presence can
+     *  label who is controlling the phone. */
+    public static volatile String agentName = "unknown";
+
     // Most-recent foreground state, updated from TYPE_WINDOW_STATE_CHANGED events
     // so `foreground` can answer instantly without walking the accessibility tree.
     private volatile String lastForegroundPackage = "";
@@ -166,7 +171,7 @@ public class HermesAccessibilityService extends AccessibilityService {
     /** Tap with explicit press-hold duration. Short ~60ms → cleaner tap on
      *  twitchy UIs; ~200ms → nearly long-press territory, use sparingly. */
     public boolean tap(int x, int y, long holdMs) {
-        PointerOverlay.show(this, x, y);
+        PointerOverlay.show(this, x, y, agentName);
         long hold = Math.max(10L, Math.min(300L, holdMs));
         Path p = new Path();
         p.moveTo(x, y);
@@ -177,7 +182,7 @@ public class HermesAccessibilityService extends AccessibilityService {
     }
 
     public boolean longPress(int x, int y, long durationMs) {
-        PointerOverlay.show(this, x, y);
+        PointerOverlay.show(this, x, y, agentName);
         long duration = Math.max(MIN_SWIPE_MS, Math.min(MAX_SWIPE_MS, durationMs));
         Path p = new Path();
         p.moveTo(x, y);
@@ -188,8 +193,8 @@ public class HermesAccessibilityService extends AccessibilityService {
     }
 
     public boolean swipe(int x1, int y1, int x2, int y2, long durationMs) {
-        PointerOverlay.show(this, x1, y1);
-        PointerOverlay.show(this, x2, y2);
+        PointerOverlay.show(this, x1, y1, agentName);
+        PointerOverlay.show(this, x2, y2, agentName);
         long duration = Math.max(MIN_SWIPE_MS, Math.min(MAX_SWIPE_MS, durationMs));
         Path p = new Path();
         p.moveTo(x1, y1);
@@ -279,8 +284,8 @@ public class HermesAccessibilityService extends AccessibilityService {
 
         // Show the cursor at BOTH fingers so the owner can see what the agent
         // is actually doing (not just the center).
-        PointerOverlay.show(this, (int) leftStartX, cy);
-        PointerOverlay.show(this, (int) rightStartX, cy);
+        PointerOverlay.show(this, (int) leftStartX, cy, agentName);
+        PointerOverlay.show(this, (int) rightStartX, cy, agentName);
 
         Path p1 = new Path();
         p1.moveTo(leftStartX, cy);
