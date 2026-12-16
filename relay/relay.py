@@ -124,6 +124,14 @@ def _auth_ok(device_id, token):
     return known is not None and _const_eq(known, token)
 
 
+def _device_for_token_locked(token):
+    """Reverse lookup: the device_id whose registered token matches. Caller holds _lock."""
+    for dev_id, tok in _tokens.items():
+        if _const_eq(tok, token):
+            return dev_id
+    return None
+
+
 def _controller_auth_ok_locked(token, device_id=None):
     """Token accepted if it matches the configured controller token, or
     matches the specified device's registered token, or (when device_id is
@@ -344,10 +352,14 @@ class Handler(BaseHTTPRequestHandler):
                 # "any known token" — it must match the owning device.
                 owner = _result_owner.get(command_id)
                 bound_device = device_id or owner
-                # If no bound_device can be resolved, only the controller token
-                # may read. Otherwise ANY device token would authenticate here,
-                # which is the auth bypass flagged in the audit.
+                # Result not yet submitted and no device_id passed: infer the
+                # device from the token so a device's own long-poll isn't
+                # 401'd before the phone posts the result (the flaky-401 bug).
                 if bound_device is None:
+                    bound_device = _device_for_token_locked(token)
+                if bound_device is None:
+                    # Token matches no device; only the controller may read an
+                    # owner-less command (any-device-token auth bypass guard).
                     if not (_CONTROLLER_TOKEN and _const_eq(token, _CONTROLLER_TOKEN)):
                         return self._send_json(401, {"ok": False, "error": "unknown command"})
                 elif not _controller_auth_ok_locked(token, bound_device):

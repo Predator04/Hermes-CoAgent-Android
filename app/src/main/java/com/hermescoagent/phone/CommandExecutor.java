@@ -701,6 +701,41 @@ public final class CommandExecutor {
                     resp.put("moved", moved);
                     resp.put("at_edge", atEdge);
                     if (r.has("edge")) resp.put("edge", r.optString("edge"));
+                    // the operator's naming: at_end (bottom) / can_scroll_more
+                    resp.put("at_end", atEdge && forward);
+                    resp.put("can_scroll_more", !atEdge);
+                }
+                break;
+            }
+            case "scroll_until_end": {
+                HermesAccessibilityService s = HermesAccessibilityService.instance;
+                if (s == null) { resp.put("ok", false); resp.put("error", "accessibility not enabled"); }
+                else {
+                    String dir = req.optString("direction", "down").toLowerCase();
+                    boolean forward = dir.equals("down") || dir.equals("forward");
+                    int maxSwipes = Math.min(Math.max(req.optInt("max_swipes", 20), 1), 100);
+                    int swipes = 0;
+                    int unchangedStreak = 0;
+                    boolean atEnd = false;
+                    while (swipes < maxSwipes && !atEnd) {
+                        String before = s.uiFingerprint();
+                        JSONObject r = s.scrollWithState(forward);
+                        boolean atEdge = r.optBoolean("at_edge", false);
+                        swipes++;
+                        if (atEdge) { atEnd = true; break; }
+                        String after = s.uiFingerprint();
+                        boolean changed = before != null && after != null && !before.equals(after);
+                        if (!changed) {
+                            unchangedStreak++;
+                            if (unchangedStreak >= 2) { atEnd = true; break; }
+                        } else {
+                            unchangedStreak = 0;
+                        }
+                    }
+                    resp.put("ok", true);
+                    resp.put("swipes", swipes);
+                    resp.put("at_end", atEnd);
+                    resp.put("max_reached", swipes >= maxSwipes && !atEnd);
                 }
                 break;
             }
@@ -966,7 +1001,8 @@ public final class CommandExecutor {
         arr.put(helpEntry("set_text", "query,text", "input", "Set text into a field found by query"));
         arr.put(helpEntry("expand", "query", "input", "Expand a node"));
         arr.put(helpEntry("collapse", "query", "input", "Collapse a node"));
-        arr.put(helpEntry("scroll", "direction", "input", "Scroll first scrollable (down, up, forward, backward)"));
+        arr.put(helpEntry("scroll", "direction", "input", "Scroll first scrollable (down, up, forward, backward); returns at_edge/at_end/can_scroll_more"));
+        arr.put(helpEntry("scroll_until_end", "direction,max_swipes", "input", "Scroll to the end, stopping on at_edge or unchanged UI fingerprint 2x; returns swipes/at_end"));
         arr.put(helpEntry("scroll_find", "query,direction,max_scrolls,tap", "input", "Scroll until query matches, optionally tap"));
         arr.put(helpEntry("wait", "for,until,timeout_ms", "input", "Wait for element appear, disappear, or UI change"));
         arr.put(helpEntry("wait_element", "text,desc,resource,timeout", "navigation", "Block until an accessibility node matches text/desc/resource (case-insensitive substring; at least one required) or timeout seconds (default 15, max 60) elapses"));
