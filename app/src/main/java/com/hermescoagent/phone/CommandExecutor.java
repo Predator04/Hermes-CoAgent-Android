@@ -3009,29 +3009,49 @@ public final class CommandExecutor {
                     case "network": resolved = Settings.ACTION_WIRELESS_SETTINGS; break;
                     case "data": resolved = Settings.ACTION_DATA_USAGE_SETTINGS; break;
                     case "display":
-                        // OnePlus/OxygenOS mis-routes the generic DISPLAY_SETTINGS
-                        // action (lands on Sound & vibration / Usage access /
-                        // Security & privacy). Prefer the explicit AOSP display
-                        // activity; fall back to the generic action if it's absent.
-                        resolved = Settings.ACTION_DISPLAY_SETTINGS;
+                        // OnePlus replaces the display page with a custom
+                        // "Display & brightness" activity (class android.view.View),
+                        // so BOTH the generic DISPLAY_SETTINGS action and the AOSP
+                        // DisplaySettingsActivity land wrong (Sound & vibration /
+                        // About device). Open the main settings list and tap the
+                        // "Display & brightness" entry via the accessibility service.
+                        resolved = Settings.ACTION_SETTINGS;
                         intent = new Intent(resolved);
-                        intent.setComponent(new android.content.ComponentName(
-                                "com.android.settings",
-                                "com.android.settings.Settings$DisplaySettingsActivity"));
                         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         try {
                             ctx.startActivity(intent);
                             resp.put("opened", true);
                             resp.put("action", resolved);
-                            resp.put("component", intent.getComponent() == null
-                                    ? null : intent.getComponent().flattenToString());
+                            resp.put("method", "settings+tap");
+                            HermesAccessibilityService s = HermesAccessibilityService.instance;
+                            if (s != null) {
+                                try { Thread.sleep(1600); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                                org.json.JSONArray nodes = s.dumpNodes();
+                                if (nodes != null) {
+                                    for (int i = 0; i < nodes.length(); i++) {
+                                        org.json.JSONObject n = nodes.optJSONObject(i);
+                                        if (n == null) continue;
+                                        String tl = (n.optString("text", "") + " " + n.optString("desc", ""))
+                                                .toLowerCase(java.util.Locale.ROOT);
+                                        if (tl.contains("display & brightness") || tl.trim().equals("display")) {
+                                            org.json.JSONArray b = n.optJSONArray("bounds");
+                                            if (b != null && b.length() == 4) {
+                                                int cx = (b.optInt(0) + b.optInt(2)) / 2;
+                                                int cy = (b.optInt(1) + b.optInt(3)) / 2;
+                                                resp.put("display_tapped", s.tap(cx, cy));
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         } catch (Exception e) {
-                            Intent generic = new Intent(resolved);
+                            Intent generic = new Intent(Settings.ACTION_DISPLAY_SETTINGS);
                             generic.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                             try {
                                 ctx.startActivity(generic);
                                 resp.put("opened", true);
-                                resp.put("action", resolved);
+                                resp.put("action", generic.getAction());
                             } catch (Exception e2) {
                                 resp.put("ok", false);
                                 resp.put("error", "no activity for " + resolved);
