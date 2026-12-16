@@ -3887,9 +3887,12 @@ public final class CommandExecutor {
             // "unused since" heuristic: an app with no recorded usage falls back
             // to its install time, so "installed >1yr ago but never opened" counts
             // as unused for >1yr instead of being indistinguishable from a fresh
-            // install. This is what Echo wanted: first_install_time + no-usage.
-            long unusedSince = lastUsed > 0 ? lastUsed : firstInstall;
-            if (unusedDays > 0 && unusedSince > cutoff) continue;
+            // install. Install times before 2010 are bogus epoch-ish placeholders
+            // (system overlays) that would yield absurd days_unused — clamp them.
+            long MIN_INSTALL_MS = 1262304000000L; // 2010-01-01
+            long unusedSince = lastUsed > 0 ? lastUsed
+                    : (firstInstall >= MIN_INSTALL_MS ? firstInstall : 0L);
+            if (unusedDays > 0 && (unusedSince == 0L || unusedSince > cutoff)) continue;
             JSONObject o = new JSONObject();
             o.put("package", pkg);
             try { o.put("label", ai.loadLabel(pm).toString()); } catch (Throwable ignored) { o.put("label", pkg); }
@@ -3897,8 +3900,9 @@ public final class CommandExecutor {
             o.put("total_foreground_ms", fg);
             o.put("first_install_time", firstInstall);
             o.put("last_update_time", lastUpdate);
+            o.put("is_system", (ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0);
             o.put("unused_since_ms", unusedSince);
-            o.put("days_unused", (now - unusedSince) / 86400_000L);
+            o.put("days_unused", unusedSince > 0 ? Math.min((now - unusedSince) / 86400_000L, 9999L) : 0L);
             list.add(o);
         }
         java.util.Collections.sort(list, (a, b) -> Long.compare(a.optLong("unused_since_ms"), b.optLong("unused_since_ms")));
