@@ -3008,7 +3008,36 @@ public final class CommandExecutor {
                     case "bluetooth": resolved = Settings.ACTION_BLUETOOTH_SETTINGS; break;
                     case "network": resolved = Settings.ACTION_WIRELESS_SETTINGS; break;
                     case "data": resolved = Settings.ACTION_DATA_USAGE_SETTINGS; break;
-                    case "display": resolved = Settings.ACTION_DISPLAY_SETTINGS; break;
+                    case "display":
+                        // OnePlus/OxygenOS mis-routes the generic DISPLAY_SETTINGS
+                        // action (lands on Sound & vibration / Usage access /
+                        // Security & privacy). Prefer the explicit AOSP display
+                        // activity; fall back to the generic action if it's absent.
+                        resolved = Settings.ACTION_DISPLAY_SETTINGS;
+                        intent = new Intent(resolved);
+                        intent.setComponent(new android.content.ComponentName(
+                                "com.android.settings",
+                                "com.android.settings.Settings$DisplaySettingsActivity"));
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        try {
+                            ctx.startActivity(intent);
+                            resp.put("opened", true);
+                            resp.put("action", resolved);
+                            resp.put("component", intent.getComponent() == null
+                                    ? null : intent.getComponent().flattenToString());
+                        } catch (Exception e) {
+                            Intent generic = new Intent(resolved);
+                            generic.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            try {
+                                ctx.startActivity(generic);
+                                resp.put("opened", true);
+                                resp.put("action", resolved);
+                            } catch (Exception e2) {
+                                resp.put("ok", false);
+                                resp.put("error", "no activity for " + resolved);
+                            }
+                        }
+                        return;
                     case "sound": resolved = Settings.ACTION_SOUND_SETTINGS; break;
                     case "location": resolved = Settings.ACTION_LOCATION_SOURCE_SETTINGS; break;
                     case "security": resolved = Settings.ACTION_SECURITY_SETTINGS; break;
