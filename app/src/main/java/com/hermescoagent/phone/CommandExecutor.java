@@ -340,6 +340,14 @@ public final class CommandExecutor {
                 }
                 break;
             }
+            case "back":
+            case "home":
+            case "recents": {
+                HermesAccessibilityService s = HermesAccessibilityService.instance;
+                if (s == null) { resp.put("ok", false); resp.put("error", "accessibility not enabled"); }
+                else resp.put("ok", s.globalAction(action));
+                break;
+            }
             case "launch": {
                 Intent i = ctx.getPackageManager().getLaunchIntentForPackage(req.optString("package"));
                 if (i == null) { resp.put("ok", false); resp.put("error", "package not found"); }
@@ -947,6 +955,9 @@ public final class CommandExecutor {
         arr.put(helpEntry("swipe_rel", "x1,y1,x2,y2,duration", "input", "Swipe by fractional coordinates 0..1 or center"));
         arr.put(helpEntry("type", "text", "input", "Type text without the soft keyboard. Prefers ACTION_SET_TEXT; falls back to clipboard+paste for composed characters (emoji, surrogate pairs) that some IMEs reject."));
         arr.put(helpEntry("key", "code", "input", "Global key (back, home, recents, notifications, quick_settings)"));
+        arr.put(helpEntry("back", "", "input", "Press Back (global action)"));
+        arr.put(helpEntry("home", "", "input", "Press Home (global action)"));
+        arr.put(helpEntry("recents", "", "input", "Open Recents/overview (global action)"));
         arr.put(helpEntry("dump", "", "input", "Dump accessibility tree with text, desc and bounds per node"));
         arr.put(helpEntry("find", "query", "input", "Find nodes whose text or desc contains query"));
         arr.put(helpEntry("find_tap", "query,index", "input", "Find matching node and tap its center (index selects the Nth match)"));

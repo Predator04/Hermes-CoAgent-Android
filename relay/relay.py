@@ -55,6 +55,7 @@ _tokens = {}          # device_id -> token
 _result_owner = {}    # command_id -> device_id (who submitted the result)
 _queues = {}          # device_id -> [ {command_id, action}, ... ]
 _results = {}         # command_id -> {"result": obj, "ts": epoch}
+_result_events = {}   # command_id -> threading.Event (set when the result lands)
 _events = {}          # device_id -> threading.Event
 _frames = {}          # device_id -> [base64_str, ...] (watch-mode frames)
 _last_seen = {}       # device_id -> epoch of last successful auth touch
@@ -78,6 +79,7 @@ def _prune_results_locked():
     for cid in stale:
         _results.pop(cid, None)
         _result_owner.pop(cid, None)
+        _result_events.pop(cid, None)
 
 
 def _sweep_idle_devices_locked():
@@ -258,6 +260,9 @@ class Handler(BaseHTTPRequestHandler):
                 _prune_results_locked()
                 _results[command_id] = {"result": result, "ts": time.time()}
                 _result_owner[command_id] = device_id
+                ev = _result_events.pop(command_id, None)
+                if ev is not None:
+                    ev.set()
                 _touch_device_locked(device_id)
             return self._send_json(200, {"ok": True})
 
@@ -321,6 +326,13 @@ class Handler(BaseHTTPRequestHandler):
             command_id = qs.get("command_id")
             token = self._header_token() or qs.get("token")
             device_id = qs.get("device_id")
+            try:
+                # Optional long-poll: block up to `timeout` seconds for the
+                # result instead of returning "pending" and forcing the client
+                # to re-poll. 0 (default) keeps the old immediate-pending path.
+                timeout = min(max(float(qs.get("timeout", "0") or "0"), 0.0), POLL_TIMEOUT_SEC)
+            except ValueError:
+                timeout = 0.0
             if not command_id:
                 return self._send_json(400, {"ok": False, "error": "command_id required"})
             if not token:
@@ -341,9 +353,20 @@ class Handler(BaseHTTPRequestHandler):
                 elif not _controller_auth_ok_locked(token, bound_device):
                     return self._send_json(401, {"ok": False, "error": "bad token"})
                 r = _results.get(command_id)
-            if r is None:
-                return self._send_json(200, {"status": "pending"})
-            return self._send_json(200, {"status": "done", "result": r["result"]})
+                if r is not None:
+                    return self._send_json(200, {"status": "done", "result": r["result"]})
+                ev = _result_events.get(command_id)
+                if ev is None:
+                    ev = threading.Event()
+                    _result_events[command_id] = ev
+            if timeout > 0:
+                ev.wait(timeout)
+                with _lock:
+                    r = _results.get(command_id)
+                    if r is not None:
+                        _result_events.pop(command_id, None)
+                        return self._send_json(200, {"status": "done", "result": r["result"]})
+            return self._send_json(200, {"status": "pending"})
 
         if path == "/frames":
             device_id = qs.get("device_id")
