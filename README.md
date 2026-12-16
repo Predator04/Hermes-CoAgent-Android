@@ -1,6 +1,8 @@
-# Hermes CoAgent — Android
+# AgentHands — Android
 
-Turn an Android phone into a remotely-drivable device — the Android companion to the [Hermes CoAgent](https://github.com/Predator04/Hermes-CoAgent) Windows desktop agent. An assistant (or anything that can speak HTTP) can tap, swipe, type, navigate, launch apps, and *see* the screen — all from plain JSON over HTTP, plus a full find-my-phone / anti-theft toolkit.
+> **AgentHands** (formerly **Hermes CoAgent** Android) — the Android companion to the [AgentHands desktop server](https://github.com/Predator04/Hermes-CoAgent).
+
+Turn an Android phone into a remotely-drivable device. An assistant (or anything that can speak HTTP) can tap, swipe, type, navigate, launch apps, and *see* the screen — all from plain JSON over HTTP, plus a full find-my-phone / anti-theft toolkit.
 
 There are **two ways to reach the phone**:
 
@@ -8,6 +10,17 @@ There are **two ways to reach the phone**:
 |------|---------|--------------|
 | **LAN (direct)** | Same Wi-Fi | The phone hosts an HTTP server on port `8765`; the controller talks straight to `http://<phone-ip>:8765` |
 | **Remote Mode** | Anywhere (cellular/NAT) | The phone *dials out* to a [relay server](relay/) that both sides poll — no inbound port on the phone, no VPN |
+
+### Recent features (v5.53 → v5.58)
+
+- **Navigation** — `back` / `home` / `recents` global actions.
+- **Long-poll relay** — `GET /result?timeout=N` blocks until the result lands instead of the client re-polling (~1 s floor → ~70–195 ms round-trip through the bridge).
+- **Scrolling** — `scroll` (with `at_end` / `can_scroll_more`) and `scroll_until_end` (auto-stops on an unchanged screen fingerprint).
+- **Toast reading** — `toasts` returns recent toast/notification text.
+- **Settings KB** — a shared key/value store on the relay (`GET`/`POST /settings`) that every agent reads/writes.
+- **App usage** — `app_usage` returns per-app `last_time_used`, `total_foreground_ms`, `first_install_time`, `unused_since_ms`, `days_unused`, `is_system`; the `unused_days` filter uses an "unused since install" heuristic (never-opened apps fall back to install time, bogus epoch install times clamped).
+- **Robustness** — per-command 15 s timeout (a slow dump can't wedge the queue) and 60 s stale-command expiry (a reconnecting phone never executes a late command).
+- **Agent bridge** — the desktop MCP bridge exposes `android_cmd` / `android_ping` / `android_info` / `android_dump` / `android_back` / `android_home` / `android_tap` / `android_app_usage`, calling the relay locally (no ngrok) so remote agents drive the phone at ~70–195 ms.
 
 ---
 
