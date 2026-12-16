@@ -8,9 +8,12 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.view.View;
+import android.view.WindowManager;
 
 import java.io.BufferedReader;
 import java.io.Closeable;
@@ -55,6 +58,8 @@ public class RemoteControlService extends Service {
     public static final String KEY_KEEP_AWAKE = "keep_screen_awake";
     private static volatile RemoteControlService INSTANCE;
     private PowerManager.WakeLock keepAwakeLock;
+    private View keepAwakeView;
+    private WindowManager keepAwakeWm;
 
     @Override
     public void onCreate() {
@@ -112,6 +117,36 @@ public class RemoteControlService extends Service {
     /** Acquire/release the screen-on wakelock to match the current preference. */
     private void applyKeepAwake() {
         boolean want = isKeepAwake(this);
+
+        // Modern keep-screen-on: a tiny FLAG_KEEP_SCREEN_ON overlay. The old
+        // FULL_WAKE_LOCK below is ignored on Android 14+, so the overlay is the
+        // real mechanism. It reuses the same overlay pattern as ControlBanner.
+        if (want && keepAwakeView == null) {
+            try {
+                WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+                View v = new View(this);
+                int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                        : WindowManager.LayoutParams.TYPE_PHONE;
+                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                        1, 1, type,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                                | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                        PixelFormat.TRANSLUCENT);
+                wm.addView(v, lp);
+                keepAwakeView = v;
+                keepAwakeWm = wm;
+            } catch (Throwable ignored) {}
+        } else if (!want && keepAwakeView != null) {
+            try { keepAwakeWm.removeView(keepAwakeView); } catch (Throwable ignored) {}
+            keepAwakeView = null;
+            keepAwakeWm = null;
+        }
+
+        // Deprecated wakelock kept only as a fallback for pre-Android-14 devices.
         if (want && keepAwakeLock == null) {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null) {

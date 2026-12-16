@@ -38,6 +38,7 @@ public final class RemoteRelayClient {
     private static final int POLL_READ_TIMEOUT_MS = 35_000;
     private static final int SHORT_TIMEOUT_MS = 15_000;
     private static final long BACKOFF_MS = 3_000L;
+    private static final int MAX_AUTH_FAILURES = 3;
 
     private static RemoteRelayClient INSTANCE;
 
@@ -47,6 +48,7 @@ public final class RemoteRelayClient {
     private volatile Status status = Status.OFF;
     private volatile String statusDetail = "";
     private volatile StatusListener listener;
+    private int authFailures = 0;
 
     private RemoteRelayClient(Context ctx) {
         this.appCtx = ctx.getApplicationContext();
@@ -138,6 +140,7 @@ public final class RemoteRelayClient {
             try {
                 register(base, deviceId, token);
                 setStatus(Status.CONNECTED, base);
+                authFailures = 0;
 
                 while (running) {
                     // Re-read in case user changed the URL / disabled.
@@ -172,10 +175,17 @@ public final class RemoteRelayClient {
                     }
                 }
             } catch (AuthException authErr) {
-                // Register/poll was rejected: disable to prevent infinite retry.
-                setEnabled(appCtx, false);
-                setStatus(Status.ERROR, "auth rejected: " + authErr.getMessage());
-                running = false;
+                // A 401/409 often just means the backend restarted and dropped its
+                // in-memory registration. Re-register on the next loop iteration;
+                // only disable after repeated failures (a genuinely revoked token).
+                if (++authFailures >= MAX_AUTH_FAILURES) {
+                    setEnabled(appCtx, false);
+                    setStatus(Status.ERROR, "auth rejected: " + authErr.getMessage());
+                    running = false;
+                } else {
+                    setStatus(Status.ERROR, "auth rejected, retrying: " + authErr.getMessage());
+                    sleep(BACKOFF_MS);
+                }
             } catch (Exception e) {
                 setStatus(Status.ERROR, String.valueOf(e.getMessage()));
                 sleep(BACKOFF_MS);
