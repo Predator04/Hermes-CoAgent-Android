@@ -3877,20 +3877,31 @@ public final class CommandExecutor {
             long[] e = agg.get(pkg);
             long lastUsed = e != null ? e[0] : 0L;
             long fg = e != null ? e[1] : 0L;
-            if (unusedDays > 0 && lastUsed > cutoff) continue;
+            long firstInstall = 0L;
+            long lastUpdate = 0L;
+            try {
+                android.content.pm.PackageInfo pi = pm.getPackageInfo(pkg, 0);
+                firstInstall = pi.firstInstallTime;
+                lastUpdate = pi.lastUpdateTime;
+            } catch (Throwable ignored) {}
+            // "unused since" heuristic: an app with no recorded usage falls back
+            // to its install time, so "installed >1yr ago but never opened" counts
+            // as unused for >1yr instead of being indistinguishable from a fresh
+            // install. This is what Echo wanted: first_install_time + no-usage.
+            long unusedSince = lastUsed > 0 ? lastUsed : firstInstall;
+            if (unusedDays > 0 && unusedSince > cutoff) continue;
             JSONObject o = new JSONObject();
             o.put("package", pkg);
             try { o.put("label", ai.loadLabel(pm).toString()); } catch (Throwable ignored) { o.put("label", pkg); }
             o.put("last_time_used", lastUsed);
             o.put("total_foreground_ms", fg);
-            try {
-                android.content.pm.PackageInfo pi = pm.getPackageInfo(pkg, 0);
-                o.put("first_install_time", pi.firstInstallTime);
-                o.put("last_update_time", pi.lastUpdateTime);
-            } catch (Throwable ignored) {}
+            o.put("first_install_time", firstInstall);
+            o.put("last_update_time", lastUpdate);
+            o.put("unused_since_ms", unusedSince);
+            o.put("days_unused", (now - unusedSince) / 86400_000L);
             list.add(o);
         }
-        java.util.Collections.sort(list, (a, b) -> Long.compare(a.optLong("last_time_used"), b.optLong("last_time_used")));
+        java.util.Collections.sort(list, (a, b) -> Long.compare(a.optLong("unused_since_ms"), b.optLong("unused_since_ms")));
         JSONArray arr = new JSONArray();
         for (JSONObject o : list) arr.put(o);
         resp.put("ok", true);

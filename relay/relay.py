@@ -39,6 +39,7 @@ POLL_TIMEOUT_SEC = 25
 POLL_TICK_SEC = 0.25
 MAX_BODY_BYTES = 8 * 1024 * 1024   # 8 MB — photo/audio base64 results (4MP JPEG ≈ 2–3 MB base64)
 RESULT_TTL_SEC = 300
+COMMAND_TTL_SEC = 60  # expire queued commands a device hasn't picked up in 60s
 MAX_QUEUE_LEN = 200          # cap pending commands per device (queue-flood guard)
 MAX_DEVICES = 1000           # cap distinct registered device_ids (memory guard)
 MAX_FRAMES_PER_DEVICE = 200  # cap buffered watch-mode frames per device (drop oldest)
@@ -81,6 +82,19 @@ def _prune_results_locked():
         _results.pop(cid, None)
         _result_owner.pop(cid, None)
         _result_events.pop(cid, None)
+
+
+def _drain_commands_locked(device_id):
+    """Pop a device's queued commands, dropping any older than COMMAND_TTL_SEC
+    so a device that reconnects after going offline never executes a stale
+    command it should have received minutes/hours ago."""
+    q = _queues.get(device_id)
+    if not q:
+        return []
+    now = time.time()
+    fresh = [c for c in q if now - c.get("ts", now) < COMMAND_TTL_SEC]
+    _queues[device_id] = []
+    return fresh
 
 
 def _sweep_idle_devices_locked():
@@ -248,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(q) >= MAX_QUEUE_LEN:
                     return self._send_json(429, {"ok": False, "error": "device queue full"})
                 cid = uuid.uuid4().hex
-                q.append({"command_id": cid, "action": action})
+                q.append({"command_id": cid, "action": action, "ts": time.time()})
                 ev = _event_for(device_id)
                 _touch_device_locked(device_id)
                 # Set the signal while holding the lock so a poll clearing
@@ -327,9 +341,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not _auth_ok(device_id, token):
                     return self._send_json(401, {"ok": False, "error": "unknown device or bad token"})
                 _touch_device_locked(device_id)
-                queued = _queues.get(device_id, [])
+                queued = _drain_commands_locked(device_id)
                 if queued:
-                    _queues[device_id] = []
                     return self._send_json(200, {"commands": queued})
                 ev = _event_for(device_id)
                 ev.clear()
@@ -344,8 +357,7 @@ class Handler(BaseHTTPRequestHandler):
                     break
 
             with _lock:
-                queued = _queues.get(device_id, [])
-                _queues[device_id] = []
+                queued = _drain_commands_locked(device_id)
             return self._send_json(200, {"commands": queued})
 
         if path == "/result":

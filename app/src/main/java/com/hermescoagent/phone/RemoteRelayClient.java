@@ -39,6 +39,12 @@ public final class RemoteRelayClient {
     private static final int SHORT_TIMEOUT_MS = 15_000;
     private static final long BACKOFF_MS = 3_000L;
     private static final int MAX_AUTH_FAILURES = 3;
+    // A single slow action (e.g. a huge accessibility dump) must not wedge the
+    // serial poll loop and starve every command queued behind it. Each command
+    // runs on its own daemon thread and the loop waits at most this long before
+    // reporting a timeout and moving on. The abandoned thread is a daemon, so a
+    // genuinely stuck action can't keep the process or the queue alive.
+    private static final int COMMAND_TIMEOUT_MS = 15_000;
 
     private static RemoteRelayClient INSTANCE;
 
@@ -158,7 +164,7 @@ public final class RemoteRelayClient {
                         String commandId = c.optString("command_id");
                         JSONObject action = c.optJSONObject("action");
                         String actionJson = action == null ? "{}" : action.toString();
-                        String result = CommandExecutor.execute(appCtx, actionJson);
+                        String result = executeWithTimeout(actionJson);
                         try {
                             postResult(base, deviceId, token, commandId, result);
                         } catch (AuthException authErr) {
@@ -192,6 +198,31 @@ public final class RemoteRelayClient {
             }
         }
         setStatus(Status.OFF, "");
+    }
+
+    private String executeWithTimeout(String actionJson) {
+        final String[] holder = new String[1];
+        Thread t = new Thread(() -> {
+            try {
+                holder[0] = CommandExecutor.execute(appCtx, actionJson);
+            } catch (Throwable th) {
+                String m = th.getMessage();
+                holder[0] = "{\"ok\":false,\"error\":\"" + (m == null ? "execute failed" : m.replace("\\", "\\\\").replace("\"", "\\\"")) + "\"}";
+            }
+        }, "hermes-cmd");
+        t.setDaemon(true);
+        t.start();
+        try {
+            t.join(COMMAND_TIMEOUT_MS);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+        if (t.isAlive()) {
+            // Still running — abandon the daemon thread and report a timeout so
+            // the next queued command isn't starved.
+            return "{\"ok\":false,\"error\":\"command timed out\"}";
+        }
+        return holder[0] == null ? "{\"ok\":false,\"error\":\"no result\"}" : holder[0];
     }
 
     private void sleep(long ms) {
