@@ -415,7 +415,9 @@ class Handler(BaseHTTPRequestHandler):
             if not token:
                 return self._send_json(401, {"ok": False, "error": "token required"})
             with _lock:
-                if not (_CONTROLLER_TOKEN and _const_eq(token, _CONTROLLER_TOKEN)):
+                # READ is open to any registered device token + the controller;
+                # WRITE (POST /settings) stays controller-only.
+                if not _controller_auth_ok_locked(token):
                     return self._send_json(401, {"ok": False, "error": "bad token"})
                 k = qs.get("key")
                 if k:
