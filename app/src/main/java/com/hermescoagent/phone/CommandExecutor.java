@@ -423,6 +423,9 @@ public final class CommandExecutor {
             case "list_apps":
                 resp.put("apps", listLaunchableApps(ctx));
                 break;
+            case "app_usage":
+                fillAppUsage(ctx, req, resp);
+                break;
             case "foreground": {
                 HermesAccessibilityService s = HermesAccessibilityService.instance;
                 if (s == null) { resp.put("ok", false); resp.put("error", "accessibility not enabled"); }
@@ -1054,6 +1057,7 @@ public final class CommandExecutor {
         // apps
         arr.put(helpEntry("launch", "package", "apps", "Launch an app by package"));
         arr.put(helpEntry("list_apps", "", "apps", "List launchable apps"));
+        arr.put(helpEntry("app_usage", "unused_days", "apps", "Per-app usage: last_time_used, total_foreground_ms, first_install_time, last_update_time. unused_days>0 filters to apps not used in that many days (needs Usage access granted)"));
         arr.put(helpEntry("app_info", "package", "apps", "App details for a package"));
         arr.put(helpEntry("packages", "", "apps", "Installed packages"));
         arr.put(helpEntry("install_apk", "path", "apps", "Install an APK"));
@@ -3836,6 +3840,62 @@ public final class CommandExecutor {
             out.put(o);
         }
         return out;
+    }
+
+    private static void fillAppUsage(Context ctx, JSONObject req, JSONObject resp) throws Exception {
+        // Usage access is a special runtime grant (Settings -> Usage access).
+        android.app.AppOpsManager aom = (android.app.AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
+        if (aom.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                android.os.Process.myUid(), ctx.getPackageName()) != android.app.AppOpsManager.MODE_ALLOWED) {
+            resp.put("ok", false);
+            resp.put("error", "usage access not granted");
+            resp.put("grant_hint", "Settings -> Apps -> Special access -> Usage access -> Hermes CoAgent");
+            return;
+        }
+        android.app.usage.UsageStatsManager usm =
+                (android.app.usage.UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
+        long now = System.currentTimeMillis();
+        // Aggregate per package: max lastTimeUsed + summed foreground time
+        // across whatever intervals the system returned.
+        java.util.Map<String, long[]> agg = new java.util.HashMap<>();
+        List<android.app.usage.UsageStats> stats = usm.queryUsageStats(
+                android.app.usage.UsageStatsManager.INTERVAL_BEST, 0L, now);
+        if (stats != null) {
+            for (android.app.usage.UsageStats us : stats) {
+                long[] e = agg.get(us.getPackageName());
+                if (e == null) { e = new long[]{0L, 0L}; agg.put(us.getPackageName(), e); }
+                if (us.getLastTimeUsed() > e[0]) e[0] = us.getLastTimeUsed();
+                e[1] += us.getTotalTimeInForeground();
+            }
+        }
+        PackageManager pm = ctx.getPackageManager();
+        long unusedDays = req.optLong("unused_days", 0);
+        long cutoff = unusedDays > 0 ? now - unusedDays * 86400_000L : 0L;
+        java.util.List<JSONObject> list = new java.util.ArrayList<>();
+        for (android.content.pm.ApplicationInfo ai : pm.getInstalledApplications(0)) {
+            String pkg = ai.packageName;
+            long[] e = agg.get(pkg);
+            long lastUsed = e != null ? e[0] : 0L;
+            long fg = e != null ? e[1] : 0L;
+            if (unusedDays > 0 && lastUsed > cutoff) continue;
+            JSONObject o = new JSONObject();
+            o.put("package", pkg);
+            try { o.put("label", ai.loadLabel(pm).toString()); } catch (Throwable ignored) { o.put("label", pkg); }
+            o.put("last_time_used", lastUsed);
+            o.put("total_foreground_ms", fg);
+            try {
+                android.content.pm.PackageInfo pi = pm.getPackageInfo(pkg, 0);
+                o.put("first_install_time", pi.firstInstallTime);
+                o.put("last_update_time", pi.lastUpdateTime);
+            } catch (Throwable ignored) {}
+            list.add(o);
+        }
+        java.util.Collections.sort(list, (a, b) -> Long.compare(a.optLong("last_time_used"), b.optLong("last_time_used")));
+        JSONArray arr = new JSONArray();
+        for (JSONObject o : list) arr.put(o);
+        resp.put("ok", true);
+        resp.put("apps", arr);
+        resp.put("count", arr.length());
     }
 
     // ─────────────────── file transfer / package admin ───────────────────
