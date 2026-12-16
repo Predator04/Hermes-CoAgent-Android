@@ -59,6 +59,7 @@ _result_events = {}   # command_id -> threading.Event (set when the result lands
 _events = {}          # device_id -> threading.Event
 _frames = {}          # device_id -> [base64_str, ...] (watch-mode frames)
 _last_seen = {}       # device_id -> epoch of last successful auth touch
+_settings = {}        # shared key/value KB — readable/writable by any agent holding the controller token
 
 
 def _event_for(device_id):
@@ -292,6 +293,23 @@ class Handler(BaseHTTPRequestHandler):
                 _touch_device_locked(device_id)
             return self._send_json(200, {"ok": True, "buffered": buffered})
 
+        if path == "/settings":
+            token = self._header_token() or body.get("token")
+            key = body.get("key")
+            value = body.get("value")
+            if not key:
+                return self._send_json(400, {"ok": False, "error": "key required"})
+            if not token:
+                return self._send_json(401, {"ok": False, "error": "token required"})
+            with _lock:
+                if not (_CONTROLLER_TOKEN and _const_eq(token, _CONTROLLER_TOKEN)):
+                    return self._send_json(401, {"ok": False, "error": "bad token"})
+                if value is None:
+                    _settings.pop(key, None)
+                else:
+                    _settings[key] = value
+            return self._send_json(200, {"ok": True, "key": key})
+
         return self._send_json(404, {"ok": False, "error": "unknown endpoint"})
 
     # ── GET endpoints ───────────────────────────────────────────────────
@@ -391,6 +409,18 @@ class Handler(BaseHTTPRequestHandler):
                 buf = _frames.get(device_id, [])
                 _frames[device_id] = []
             return self._send_json(200, {"ok": True, "frames": buf})
+
+        if path == "/settings":
+            token = self._header_token() or qs.get("token")
+            if not token:
+                return self._send_json(401, {"ok": False, "error": "token required"})
+            with _lock:
+                if not (_CONTROLLER_TOKEN and _const_eq(token, _CONTROLLER_TOKEN)):
+                    return self._send_json(401, {"ok": False, "error": "bad token"})
+                k = qs.get("key")
+                if k:
+                    return self._send_json(200, {"ok": True, "key": k, "value": _settings.get(k)})
+                return self._send_json(200, {"ok": True, "settings": dict(_settings)})
 
         if path == "/devices":
             token = self._header_token() or qs.get("token")

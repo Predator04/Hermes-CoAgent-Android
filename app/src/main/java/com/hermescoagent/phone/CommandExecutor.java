@@ -348,6 +348,17 @@ public final class CommandExecutor {
                 else resp.put("ok", s.globalAction(action));
                 break;
             }
+            case "toasts": {
+                HermesAccessibilityService s = HermesAccessibilityService.instance;
+                if (s == null) { resp.put("ok", false); resp.put("error", "accessibility not enabled"); }
+                else {
+                    org.json.JSONArray arr = s.recentToasts();
+                    resp.put("ok", true);
+                    resp.put("toasts", arr);
+                    if (arr.length() > 0) resp.put("last", arr.optJSONObject(arr.length() - 1));
+                }
+                break;
+            }
             case "launch": {
                 Intent i = ctx.getPackageManager().getLaunchIntentForPackage(req.optString("package"));
                 if (i == null) { resp.put("ok", false); resp.put("error", "package not found"); }
@@ -993,6 +1004,7 @@ public final class CommandExecutor {
         arr.put(helpEntry("back", "", "input", "Press Back (global action)"));
         arr.put(helpEntry("home", "", "input", "Press Home (global action)"));
         arr.put(helpEntry("recents", "", "input", "Open Recents/overview (global action)"));
+        arr.put(helpEntry("toasts", "", "input", "Read recent toast/popup messages captured from notification events"));
         arr.put(helpEntry("dump", "", "input", "Dump accessibility tree with text, desc and bounds per node"));
         arr.put(helpEntry("find", "query", "input", "Find nodes whose text or desc contains query"));
         arr.put(helpEntry("find_tap", "query,index", "input", "Find matching node and tap its center (index selects the Nth match)"));

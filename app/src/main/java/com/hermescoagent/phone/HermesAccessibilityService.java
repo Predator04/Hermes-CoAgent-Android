@@ -69,6 +69,9 @@ public class HermesAccessibilityService extends AccessibilityService {
     private volatile JSONArray lastGoodDump;
     private volatile long lastGoodDumpTs;
 
+    private final java.util.ArrayDeque<JSONObject> toastLog = new java.util.ArrayDeque<>();
+    private static final int MAX_TOASTS = 50;
+
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
@@ -79,7 +82,12 @@ public class HermesAccessibilityService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent event) {
         try {
             if (event == null) return;
-            if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+            int type = event.getEventType();
+            if (type == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
+                captureToast(event);
+                return;
+            }
+            if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
             try {
                 CharSequence pkg = event.getPackageName();
                 lastForegroundPackage = pkg == null ? "" : pkg.toString();
@@ -102,6 +110,44 @@ public class HermesAccessibilityService extends AccessibilityService {
             } catch (Throwable ignored) {}
             lastForegroundTitle = title;
         } catch (Throwable ignored) {}
+    }
+
+    /** Capture a toast/popup (TYPE_NOTIFICATION_STATE_CHANGED) into a bounded
+     *  ring buffer so the agent can read transient messages after the fact. */
+    private void captureToast(AccessibilityEvent event) {
+        try {
+            String text = "";
+            try {
+                java.util.List<CharSequence> texts = event.getText();
+                if (texts != null && !texts.isEmpty()) {
+                    StringBuilder sb = new StringBuilder();
+                    for (CharSequence t : texts) if (t != null) sb.append(t).append(' ');
+                    text = sb.toString().trim();
+                }
+            } catch (Throwable ignored) {}
+            String pkg = "";
+            String cls = "";
+            try { pkg = event.getPackageName() == null ? "" : event.getPackageName().toString(); } catch (Throwable ignored) {}
+            try { cls = event.getClassName() == null ? "" : event.getClassName().toString(); } catch (Throwable ignored) {}
+            JSONObject o = new JSONObject();
+            o.put("text", text);
+            o.put("pkg", pkg);
+            o.put("class", cls);
+            o.put("ts", System.currentTimeMillis());
+            synchronized (toastLog) {
+                toastLog.addLast(o);
+                while (toastLog.size() > MAX_TOASTS) toastLog.removeFirst();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    /** Most recent toasts/popups, oldest first. */
+    public JSONArray recentToasts() {
+        JSONArray arr = new JSONArray();
+        synchronized (toastLog) {
+            for (JSONObject o : toastLog) arr.put(o);
+        }
+        return arr;
     }
 
     @Override
