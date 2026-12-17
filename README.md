@@ -6,6 +6,8 @@
 
 Turn an Android phone into a remotely-drivable device. An assistant (or anything that can speak HTTP) can tap, swipe, type, navigate, launch apps, and *see* the screen — all from plain JSON over HTTP, plus a full find-my-phone / anti-theft toolkit.
 
+![CoHands agent cursor — dot + ring + glass name pill](docs/cursor-demo.png)
+
 There are **two ways to reach the phone**:
 
 | Mode | Network | How it works |
@@ -13,8 +15,9 @@ There are **two ways to reach the phone**:
 | **LAN (direct)** | Same Wi-Fi | The phone hosts an HTTP server on port `8765`; the controller talks straight to `http://<phone-ip>:8765` |
 | **Remote Mode** | Anywhere (cellular/NAT) | The phone *dials out* to a [relay server](relay/) that both sides poll — no inbound port on the phone, no VPN |
 
-### Recent features (v5.53 → v5.58)
+### Recent features (v5.53 → v5.64)
 
+- **Agent cursor** (v5.59+) — a visible on-screen cursor marks every tap/swipe so the owner can see where the agent is going: a minimal dot + ring at the exact tap point in the agent's color (Echo fox-orange, Hermes green, Claude blue, Human amber), a polished glass name pill, smooth 140 ms glide between targets, tap ripple, and an 8 s idle fade (v5.64: smaller center dot).
 - **Navigation** — `back` / `home` / `recents` global actions.
 - **Long-poll relay** — `GET /result?timeout=N` blocks until the result lands instead of the client re-polling (~1 s floor → ~70–195 ms round-trip through the bridge).
 - **Scrolling** — `scroll` (with `at_end` / `can_scroll_more`) and `scroll_until_end` (auto-stops on an unchanged screen fingerprint).
@@ -30,7 +33,7 @@ There are **two ways to reach the phone**:
 
 1. Build the APK (see below) or grab a **release** from the [Releases](https://github.com/Predator04/Hermes-CoAgent-Android/releases) page.
 2. Install it on the phone (allow "unknown apps" when prompted).
-3. Open **Hermes CoAgent** → tap **"Enable Accessibility"** and toggle the **Hermes CoAgent** service ON. *(Required — taps, swipes, typing, and UI-tree visibility all run through the accessibility service.)*
+3. Open **CoHands** → tap **"Enable Accessibility"** and toggle the **CoHands** service ON. *(Required — taps, swipes, typing, and UI-tree visibility all run through the accessibility service.)*
 4. In the **Permissions** section, check the features you want and tap **Grant permissions**. A few special-access permissions (background location, DND, notification access, battery exemption, display-over-other-apps) must be enabled via **Open Settings** — each row shows numbered "How to enable" steps.
 5. Tap **"Start Remote Control"**. The status card turns green **"● Running — port 8765"** and shows the phone's IP + the auth token.
 
