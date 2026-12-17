@@ -6,9 +6,12 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -18,13 +21,14 @@ import android.view.View;
 import android.view.WindowManager;
 
 /**
- * Full-screen transparent overlay that shows a persistent agent cursor at the
- * exact coordinates of the last tap/swipe so the owner can always SEE where the
- * agent is. The cursor is colored per-agent (echo=fox-orange, hermes=green,
- * claude=blue, human=amber) with the agent's name beside it, glides smoothly
- * between touch points, and fades out after a few seconds of inactivity.
- * {@link #hide()} tears it down when the control session ends. Touch passthrough
- * via FLAG_NOT_TOUCHABLE. Silent no-op without the overlay permission.
+ * Full-screen transparent overlay that draws a polished "glass" agent cursor at
+ * the exact coordinates of the last tap/swipe so the owner can SEE where the
+ * agent is. Per-agent color (echo=fox-orange, hermes=green, claude=blue,
+ * human=amber) drives the fill, glow ring, and a matching name pill; a crisp
+ * white-outlined vector arrow with a soft shadow sits on a colored glow, and a
+ * ripple pulses on each tap. Touch passthrough via FLAG_NOT_TOUCHABLE.
+ * {@link #hide()} tears it down when the control session ends. Silent no-op
+ * without the overlay permission.
  */
 public final class PointerOverlay extends View {
 
@@ -34,7 +38,11 @@ public final class PointerOverlay extends View {
     private static final long IDLE_FADE_MS = 8000L;
 
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint outlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint ripplePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -42,22 +50,29 @@ public final class PointerOverlay extends View {
     private float cx, cy;
     private String agentName = "";
     private int agentColor = Color.WHITE;
-    private float pulse = 0.6f; // breathing ring, 0..1
+    private float ripple = 0f;      // 0..1, one-shot tap ripple
     private float alphaScale = 1f;
     private boolean attached;
-    private ValueAnimator pulseAnim;
     private ValueAnimator moveAnim;
     private ValueAnimator fadeAnim;
+    private ValueAnimator rippleAnim;
     private final Runnable fadeRunnable = this::fadeOut;
 
     private PointerOverlay(Context ctx) {
         super(ctx);
         setWillNotDraw(false);
+        outlinePaint.setStyle(Paint.Style.STROKE);
+        outlinePaint.setStrokeJoin(Paint.Join.ROUND);
+        outlinePaint.setStrokeCap(Paint.Cap.ROUND);
         ringPaint.setStyle(Paint.Style.STROKE);
+        ringPaint.setStrokeCap(Paint.Cap.ROUND);
+        ripplePaint.setStyle(Paint.Style.STROKE);
+        ripplePaint.setStrokeCap(Paint.Cap.ROUND);
         textPaint.setStyle(Paint.Style.FILL);
-        textPaint.setTextSize(dp(12));
+        textPaint.setTextSize(dp(11));
         textPaint.setTypeface(android.graphics.Typeface.create(
                 android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD));
+        textPaint.setTextAlign(Paint.Align.LEFT);
     }
 
     /** Resolve the per-agent cursor color. Unknown agents get white. */
@@ -135,9 +150,22 @@ public final class PointerOverlay extends View {
                     invalidate();
                 });
                 moveAnim.start();
-                startPulse();
+                startRipple();
             } catch (Throwable ignored) {}
         });
+    }
+
+    private void startRipple() {
+        // One-shot tap ripple: an expanding ring that fades out.
+        ripple = 0f;
+        if (rippleAnim != null) { try { rippleAnim.cancel(); } catch (Throwable ignored) {} }
+        rippleAnim = ValueAnimator.ofFloat(0f, 1f);
+        rippleAnim.setDuration(360);
+        rippleAnim.addUpdateListener(a -> { ripple = (float) a.getAnimatedValue(); invalidate(); });
+        rippleAnim.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator animation) { ripple = 0f; invalidate(); }
+        });
+        rippleAnim.start();
     }
 
     private void attachIfNeeded(Context app) {
@@ -169,8 +197,8 @@ public final class PointerOverlay extends View {
 
     private void detach() {
         main.post(() -> {
-            stopPulse();
             cancelFade();
+            if (rippleAnim != null) { try { rippleAnim.cancel(); } catch (Throwable ignored) {} }
             main.removeCallbacks(fadeRunnable);
             synchronized (LOCK) {
                 if (attached && wm != null) {
@@ -205,78 +233,102 @@ public final class PointerOverlay extends View {
         });
     }
 
-    private void startPulse() {
-        if (pulseAnim != null) return;
-        try {
-            pulseAnim = ValueAnimator.ofFloat(0.35f, 1f);
-            pulseAnim.setDuration(700);
-            pulseAnim.setRepeatCount(ValueAnimator.INFINITE);
-            pulseAnim.setRepeatMode(ValueAnimator.REVERSE);
-            pulseAnim.addUpdateListener(a -> { pulse = (float) a.getAnimatedValue(); invalidate(); });
-            pulseAnim.start();
-        } catch (Throwable ignored) {}
-    }
-
-    private void stopPulse() {
-        if (pulseAnim != null) {
-            try { pulseAnim.cancel(); } catch (Throwable ignored) {}
-            pulseAnim = null;
-        }
-    }
-
     @Override
     protected void onDraw(Canvas canvas) {
         if (!attached) return;
-        float a = alphaScale;
-        int alpha = (int) (255 * a);
+        final float a = alphaScale;
+        final float u = dp(1);
 
-        // Mouse-pointer arrow (agent-colored fill, dark outline) with tip at (cx, cy).
-        Path arrow = new Path();
-        float u = dp(1);
-        arrow.moveTo(cx, cy);                                   // tip
-        arrow.lineTo(cx + 14 * u, cy + 10 * u);                 // right edge
-        arrow.lineTo(cx + 6 * u, cy + 9 * u);                   // notch
-        arrow.lineTo(cx + 6 * u, cy + 22 * u);                  // tail down
-        arrow.lineTo(cx + 3.5f * u, cy + 22 * u);               // tail left
-        arrow.lineTo(cx + 3.5f * u, cy + 8 * u);                // tail up
-        arrow.close();
+        // ---- Colored glow behind the tip (soft radial halo) ----
+        float glowR = dp(30);
+        glowPaint.setShader(new RadialGradient(cx, cy, glowR,
+                new int[] { withAlpha(agentColor, (int) (95 * a)), withAlpha(agentColor, 0) },
+                new float[] { 0f, 1f }, Shader.TileMode.CLAMP));
+        canvas.drawCircle(cx, cy, glowR, glowPaint);
+
+        // ---- Crisp vector arrow: glass fill, white outline, soft shadow ----
+        Path arrow = arrowPath(cx, cy, u);
 
         fillPaint.setStyle(Paint.Style.FILL);
-        fillPaint.setColor(agentColor);
-        fillPaint.setAlpha(Math.min(255, (int) (240 * a)));
+        fillPaint.setShader(new LinearGradient(cx, cy - 4 * u, cx + 14 * u, cy + 20 * u,
+                new int[] { lighten(agentColor, 0.25f), agentColor },
+                null, Shader.TileMode.CLAMP));
+        fillPaint.setAlpha((int) (230 * a));
+        // soft drop shadow under the arrow
+        fillPaint.setShadowLayer(dp(7), 0, dp(3), withAlpha(Color.BLACK, (int) (120 * a)));
         canvas.drawPath(arrow, fillPaint);
+        fillPaint.clearShadowLayer();
 
-        ringPaint.setStyle(Paint.Style.STROKE);
-        ringPaint.setColor(Color.BLACK);
-        ringPaint.setAlpha(Math.min(255, (int) (210 * a)));
-        ringPaint.setStrokeWidth(dp(2));
-        canvas.drawPath(arrow, ringPaint);
+        outlinePaint.setColor(Color.WHITE);
+        outlinePaint.setAlpha((int) (245 * a));
+        outlinePaint.setStrokeWidth(dp(1.6f));
+        canvas.drawPath(arrow, outlinePaint);
 
-        // Breathing ring around the tip marks the exact tap point.
-        float r = dp(14) + dp(8) * pulse;
+        // ---- Thin persistent ring marking the exact tap point ----
         ringPaint.setColor(agentColor);
-        ringPaint.setAlpha(Math.min(255, (int) (210 * pulse * a)));
-        ringPaint.setStrokeWidth(dp(3));
-        canvas.drawCircle(cx, cy, r, ringPaint);
+        ringPaint.setAlpha((int) (230 * a));
+        ringPaint.setStrokeWidth(dp(2));
+        canvas.drawCircle(cx, cy, dp(10), ringPaint);
 
-        // Agent name label beside the cursor.
+        // ---- One-shot tap ripple (expanding + fading) ----
+        if (ripple > 0f) {
+            float rr = dp(8) + ripple * dp(16);
+            ripplePaint.setColor(agentColor);
+            ripplePaint.setAlpha((int) (200 * (1f - ripple) * a));
+            ripplePaint.setStrokeWidth(dp(2.4f));
+            canvas.drawCircle(cx, cy, rr, ripplePaint);
+        }
+
+        // ---- Name pill (agent-colored glass pill + white label) ----
         if (!agentName.isEmpty()) {
-            float lx = cx + dp(22);
-            float ly = cy + dp(4);
-            textPaint.setColor(agentColor);
-            textPaint.setAlpha(Math.min(255, (int) (255 * a)));
-            // dark backing for readability
-            Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
-            bg.setColor(Color.argb((int) (160 * a), 0, 0, 0));
-            float w = textPaint.measureText(agentName);
-            float h = textPaint.getTextSize();
-            canvas.drawRoundRect(lx - dp(4), ly - h - dp(2), lx + w + dp(4), ly + dp(4),
-                    dp(6), dp(6), bg);
-            canvas.drawText(agentName, lx, ly, textPaint);
+            float lx = cx + dp(20);
+            float ly = cy + dp(6);
+            float tw = textPaint.measureText(agentName);
+            float ph = dp(18);
+            float pw = tw + dp(16);
+            float left = lx, top = ly - ph, right = lx + pw, bottom = ly + dp(4);
+
+            pillPaint.setStyle(Paint.Style.FILL);
+            pillPaint.setShader(new LinearGradient(left, top, left, bottom,
+                    new int[] { lighten(agentColor, 0.18f), agentColor },
+                    null, Shader.TileMode.CLAMP));
+            pillPaint.setAlpha((int) (205 * a));
+            pillPaint.setShadowLayer(dp(4), 0, dp(1.5f), withAlpha(Color.BLACK, (int) (90 * a)));
+            canvas.drawRoundRect(left, top, right, bottom, dp(9), dp(9), pillPaint);
+            pillPaint.clearShadowLayer();
+
+            textPaint.setColor(Color.WHITE);
+            textPaint.setAlpha((int) (255 * a));
+            canvas.drawText(agentName, left + dp(8), ly - dp(5.5f), textPaint);
         }
     }
 
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
+    /** Crisp mouse-pointer arrow with the tip at (tx, ty), rounded joins for a clean vector look. */
+    private Path arrowPath(float tx, float ty, float u) {
+        Path p = new Path();
+        p.moveTo(tx, ty);                                  // tip
+        p.lineTo(tx + 13.5f * u, ty + 10.5f * u);          // right outer edge
+        p.lineTo(tx + 6.0f * u, ty + 9.0f * u);            // notch
+        p.lineTo(tx + 6.0f * u, ty + 22f * u);             // tail down
+        p.lineTo(tx + 3.4f * u, ty + 22f * u);             // tail left
+        p.lineTo(tx + 3.4f * u, ty + 8.0f * u);            // tail up
+        p.close();
+        return p;
+    }
+
+    private static int withAlpha(int color, int alpha) {
+        return Color.argb(Math.max(0, Math.min(255, alpha)),
+                Color.red(color), Color.green(color), Color.blue(color));
+    }
+
+    private static int lighten(int color, float factor) {
+        int r = (int) (Color.red(color) + (255 - Color.red(color)) * factor);
+        int g = (int) (Color.green(color) + (255 - Color.green(color)) * factor);
+        int b = (int) (Color.blue(color) + (255 - Color.blue(color)) * factor);
+        return Color.rgb(r, g, b);
+    }
+
+    private float dp(float v) {
+        return v * getResources().getDisplayMetrics().density;
     }
 }
