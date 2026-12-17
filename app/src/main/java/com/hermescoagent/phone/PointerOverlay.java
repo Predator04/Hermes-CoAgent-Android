@@ -82,6 +82,7 @@ public final class PointerOverlay extends View {
             case "hermes": return Color.rgb(46, 204, 113);   // green
             case "claude": return Color.rgb(59, 130, 246);   // blue
             case "human":  return Color.rgb(255, 191, 0);    // amber
+            case "glm":    return Color.rgb(139, 92, 246);   // violet
             default:       return Color.WHITE;
         }
     }
@@ -94,6 +95,7 @@ public final class PointerOverlay extends View {
             case "hermes": return "Hermes";
             case "claude": return "Claude";
             case "human":  return "Human";
+            case "glm":    return "GLM";
             default:       return "";
         }
     }

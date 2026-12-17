@@ -92,6 +92,7 @@ public final class ControlBanner {
             case "hermes": display = "Hermes"; break;
             case "claude": display = "Claude"; break;
             case "human":  display = "Human"; break;
+            case "glm":    display = "GLM"; break;
             default:       display = ""; break;
         }
         final String labelText = display.isEmpty() ? "CoHands" : "CoHands · " + display;
