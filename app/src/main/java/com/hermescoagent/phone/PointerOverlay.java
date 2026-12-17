@@ -250,7 +250,7 @@ public final class PointerOverlay extends View {
         canvas.drawCircle(cx, cy, dp(22), ringPaint);
 
         // ---- Filled dot at the exact tap point: crisp white outline + soft shadow ----
-        float dotR = dp(12);
+        float dotR = dp(8.5f);
         dotPaint.setStyle(Paint.Style.FILL);
         dotPaint.setShader(null);
         dotPaint.setColor(agentColor);
@@ -261,7 +261,7 @@ public final class PointerOverlay extends View {
 
         outlinePaint.setColor(Color.WHITE);
         outlinePaint.setAlpha((int) (250 * a));
-        outlinePaint.setStrokeWidth(dp(2.4f));
+        outlinePaint.setStrokeWidth(dp(2f));
         canvas.drawCircle(cx, cy, dotR, outlinePaint);
 
         // ---- One-shot tap ripple (expanding + fading) ----
